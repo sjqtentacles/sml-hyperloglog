@@ -97,6 +97,31 @@ struct
                        ^ " within 10% of " ^ Real.fmt (StringCvt.FIX (SOME 2)) truth2)
                  (relErr (truth2, est2) <= tol)
 
+      (* The 2007 estimator with its switch to linear counting is about 2%
+         high just above 2.5 * 2^p items.  100 disjoint sets average the noise
+         (3.25% each at p = 10) down to about 0.3%. *)
+      val () = section "no bias above 2.5 * 2^p items: p=10, N=2560, 100 sets"
+      fun relErrOfSet k =
+        let
+          val pre = "set" ^ Int.toString k ^ "-"
+          val sk = buildFrom 10 (List.tabulate (2560, fn i => pre ^ Int.toString i))
+        in H.estimate sk / 2560.0 - 1.0 end
+      val errs = List.tabulate (100, relErrOfSet)
+      val mean = List.foldl (op +) 0.0 errs / 100.0
+      val () = check ("mean error " ^ Real.fmt (StringCvt.FIX (SOME 4)) mean
+                       ^ " within 1%") (Real.abs mean <= 0.01)
+
+      val () = section "low precision, N=1000: within 3 standard errors"
+      val () =
+        List.app
+          (fn lp =>
+             let
+               val sk = buildFrom lp items
+               val se = 1.04 / Math.sqrt (Real.fromInt (H.size sk))
+             in check ("p = " ^ Int.toString lp)
+                  (relErr (1000.0, H.estimate sk) <= 3.0 * se) end)
+          [4, 5, 6, 7]
+
       (* ------------- merge property ------------- *)
       val () = section "merge: disjoint sets ~ sum of estimates"
       val setA = List.tabulate (500, fn i => "A-" ^ Int.toString i)

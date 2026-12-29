@@ -11,9 +11,9 @@ of the hash (plus one) as an observation of a geometric random variable.
 Each register keeps only the maximum observation ever seen; the harmonic
 mean of `2^register` across all registers, scaled by a bias constant, gives
 a cardinality estimate using `2^p` small counters instead of storing the
-set itself. This implementation follows the original Flajolet, Fusy,
-Gandouet & Meunier (2007) algorithm with small-range linear-counting
-correction.
+set itself. The sketch is the original one of Flajolet, Fusy, Gandouet &
+Meunier (2007); the estimate is computed with Ertl's improved raw estimator
+(2017), which needs no separate small-range correction.
 
 No dependencies, no FFI, no threads, no clock, no randomness: the same
 inputs always produce the same outputs under **MLton** and **Poly/ML**.
@@ -59,14 +59,14 @@ HyperLogLog (p = 14, 16384 registers):
   same item added 500x   -> estimate 1.00
 
 Merge (disjoint sets, 500 + 500 distinct items):
-  estimate(A)             = 496.45
-  estimate(B)             = 501.60
-  estimate(merge(A,B))    = 995.65
+  estimate(A)             = 496.44
+  estimate(B)             = 501.59
+  estimate(merge(A,B))    = 995.62
 
 Merge (overlapping sets, [0,600) and [300,900), true union = 900):
   estimate(C)             = 599.85
   estimate(D)             = 601.92
-  estimate(merge(C,D))    = 905.57
+  estimate(merge(C,D))    = 905.55
 ```
 
 ## Accuracy
@@ -81,13 +81,14 @@ error is approximately:
 
 For `p = 14` (`m = 16384`), that is about **0.81%** — in practice, repeated
 estimates for the same true cardinality cluster tightly around it, though
-any single estimate can land further off, especially for small
-cardinalities (`m` on the order of `n` or less) where linear-counting
-correction dominates and variance is higher. The test suite uses a
-generous 10% relative-error tolerance (an order of magnitude looser than
+any single estimate can land further off. For most checks the test suite
+uses a generous 10% relative-error tolerance (an order of magnitude looser than
 the ~0.81% theoretical RSE at `p = 14`) against ground truth computed by a
 naive exact reference (`List.exists`-based deduplication), to stay robust
 without being flaky.
+
+The formula is for large `m`. The estimator's own bias adds up to about 8% at
+`p = 4`, 4% at `p = 5` and 2% at `p = 6`; from `p = 7` up it is about 1% or less.
 
 Two structural properties hold **exactly**, not just approximately:
 adding the same item any number of times never changes the estimate past
@@ -146,22 +147,23 @@ examples/
   demo.sml            cardinality + merge walkthrough
 test/
   harness.sml         shared assertion harness
-  test.sml            structural + statistical-accuracy checks (18 checks)
+  test.sml            structural + statistical-accuracy checks (23 checks)
   entry.sml / main.sml
 tools/polybuild        Poly/ML build wrapper
 ```
 
 ## Tests
 
-18 checks: structural/exact (empty sketch estimates 0, precision bounds
+23 checks: structural/exact (empty sketch estimates 0, precision bounds
 `[4,16]` raise outside range, repeated adds of the same item are exact
 no-ops, `merge` requires matching precision, `merge (a, a)` and
 `merge (a, empty)` reproduce `a`'s own estimate exactly) plus statistical
 accuracy against a naive exact reference (`List.exists`-based
 deduplication) at `N = 1000` and `N = 5000` distinct items, and merge
 cardinality for both disjoint and overlapping sets, all within a 10%
-relative-error tolerance. Run `make all-tests` to verify identical output
-under both compilers.
+relative-error tolerance; the mean error over 100 sets just above `2.5 * m`
+items, where the 2007 estimator is biased; and single estimates at `p = 4..7`.
+Run `make all-tests` to verify identical output under both compilers.
 
 ## License
 
