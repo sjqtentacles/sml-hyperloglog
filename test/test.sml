@@ -111,6 +111,26 @@ struct
       val () = check ("mean error " ^ Real.fmt (StringCvt.FIX (SOME 4)) mean
                        ^ " within 1%") (Real.abs mean <= 0.01)
 
+      (* Ertl's formula alone reads 7% high at p = 4 and 3.5% at p = 5; the
+         2007 one is 6% high at p = 4, N = 16.  The noise of these means is
+         0.6% or less. *)
+      val () = section "low precision: mean error over 2000 sets"
+      fun meanErr (lp, n) =
+        let
+          fun one k =
+            let val pre = Int.toString k ^ "/"
+                fun go (i, sk) =
+                  if i = n then sk else go (i + 1, H.add sk (pre ^ Int.toString i))
+            in H.estimate (go (0, H.empty lp)) / Real.fromInt n - 1.0 end
+          fun total (k, acc) = if k = 2000 then acc else total (k + 1, acc + one k)
+        in total (0, 0.0) / 2000.0 end
+      val () =
+        List.app
+          (fn (lp, n) =>
+             check ("p = " ^ Int.toString lp ^ ", N = " ^ Int.toString n
+                     ^ ": within 2%") (Real.abs (meanErr (lp, n)) <= 0.02))
+          [(4, 2), (4, 16), (4, 160), (5, 160)]
+
       val () = section "low precision, N=1000: within 3 standard errors"
       val () =
         List.app

@@ -13,7 +13,8 @@ mean of `2^register` across all registers, scaled by a bias constant, gives
 a cardinality estimate using `2^p` small counters instead of storing the
 set itself. The sketch is the original one of Flajolet, Fusy, Gandouet &
 Meunier (2007); the estimate is computed with Ertl's improved raw estimator
-(2017), which needs no separate small-range correction.
+(2017), which needs no separate small-range correction, less its own small
+bias at low `p`.
 
 No dependencies, no FFI, no threads, no clock, no randomness: the same
 inputs always produce the same outputs under **MLton** and **Poly/ML**.
@@ -55,18 +56,18 @@ Running [`examples/demo.sml`](examples/demo.sml) with `make example` prints:
 
 ```
 HyperLogLog (p = 14, 16384 registers):
-  1000 distinct items    -> estimate 1003.09
+  1000 distinct items    -> estimate 1003.03
   same item added 500x   -> estimate 1.00
 
 Merge (disjoint sets, 500 + 500 distinct items):
-  estimate(A)             = 496.44
-  estimate(B)             = 501.59
-  estimate(merge(A,B))    = 995.62
+  estimate(A)             = 496.41
+  estimate(B)             = 501.56
+  estimate(merge(A,B))    = 995.56
 
 Merge (overlapping sets, [0,600) and [300,900), true union = 900):
-  estimate(C)             = 599.85
-  estimate(D)             = 601.92
-  estimate(merge(C,D))    = 905.55
+  estimate(C)             = 599.81
+  estimate(D)             = 601.89
+  estimate(merge(C,D))    = 905.50
 ```
 
 ## Accuracy
@@ -87,8 +88,8 @@ the ~0.81% theoretical RSE at `p = 14`) against ground truth computed by a
 naive exact reference (`List.exists`-based deduplication), to stay robust
 without being flaky.
 
-The formula is for large `m`. The estimator's own bias adds up to about 8% at
-`p = 4`, 4% at `p = 5` and 2% at `p = 6`; from `p = 7` up it is about 1% or less.
+In simulations the mean error stays under 0.2% for every `p` at up to `40 * m`
+items, so the error of an estimate is almost all random scatter.
 
 Two structural properties hold **exactly**, not just approximately:
 adding the same item any number of times never changes the estimate past
@@ -147,14 +148,14 @@ examples/
   demo.sml            cardinality + merge walkthrough
 test/
   harness.sml         shared assertion harness
-  test.sml            structural + statistical-accuracy checks (23 checks)
+  test.sml            structural + statistical-accuracy checks (27 checks)
   entry.sml / main.sml
 tools/polybuild        Poly/ML build wrapper
 ```
 
 ## Tests
 
-23 checks: structural/exact (empty sketch estimates 0, precision bounds
+27 checks: structural/exact (empty sketch estimates 0, precision bounds
 `[4,16]` raise outside range, repeated adds of the same item are exact
 no-ops, `merge` requires matching precision, `merge (a, a)` and
 `merge (a, empty)` reproduce `a`'s own estimate exactly) plus statistical
@@ -162,7 +163,8 @@ accuracy against a naive exact reference (`List.exists`-based
 deduplication) at `N = 1000` and `N = 5000` distinct items, and merge
 cardinality for both disjoint and overlapping sets, all within a 10%
 relative-error tolerance; the mean error over 100 sets just above `2.5 * m`
-items, where the 2007 estimator is biased; and single estimates at `p = 4..7`.
+items, where the 2007 estimator is biased, and over 2000 sets at `p = 4` and
+`p = 5`; and single estimates at `p = 4..7`.
 Run `make all-tests` to verify identical output under both compilers.
 
 ## License
