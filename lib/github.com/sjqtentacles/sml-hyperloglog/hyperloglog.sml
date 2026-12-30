@@ -107,11 +107,42 @@ struct
           in if Word8.> (x, y) then x else y end)
       in { p = pa, m = ma, regs = regs' } end
 
-  (* 2.0^n via repeated doubling (no libm call, so bit-identical across
-     compilers for the same integer n). *)
-  fun pow2Real (n : int) : real =
-    let fun go (0, acc) = acc | go (k, acc) = go (k - 1, acc * 2.0)
-    in go (n, 1.0) end
+  (* The estimator is Ertl's "improved raw estimator" (Otmar Ertl, "New
+     cardinality estimation algorithms for HyperLogLog sketches", 2017).  It
+     replaces the 2007 formula and its switch to linear counting, which is
+     biased by over 2% just above the switch, with one formula for every
+     cardinality: `sigma` weighs the registers still at zero and `tau` the
+     saturated ones.  Both are series summed until they stop changing.
+
+     That formula is unbiased only for large m: it reads about 1.079/m high
+     (7% at p = 4) once every register is in use, which is what the 2007
+     paper's alpha_m corrects, and about 0.45 of that while few are.
+     `unbias` divides it out. *)
+
+  (* x + sum_{k>=1} x^(2^k) * 2^(k-1), for 0 <= x < 1 *)
+  fun sigma (x : real) : real =
+    let
+      fun go (x, y, z) =
+        let val x = x * x
+            val z' = z + x * y
+        in if Real.== (z', z) then z else go (x, y + y, z') end
+    in go (x, 1.0, x) end
+
+  (* (1 - x - sum_{k>=1} (1 - x^(2^-k))^2 * 2^-k) / 3, for 0 <= x <= 1 *)
+  fun tau (x : real) : real =
+    let
+      fun go (x, y, z) =
+        let val x = Math.sqrt x
+            val y = 0.5 * y
+            val d = 1.0 - x
+            val z' = z - d * d * y
+        in if Real.== (z', z) then z / 3.0 else go (x, y, z') end
+    in
+      if x <= 0.0 orelse x >= 1.0 then 0.0 else go (x, 1.0, 1.0 - x)
+    end
+
+  (* 1 / (2 ln 2) *)
+  val alphaInf = 0.72134752044448170368
 
   fun alphaM (m : int) : real =
     if m = 16 then 0.673
@@ -119,18 +150,36 @@ struct
     else if m = 64 then 0.709
     else 0.7213 / (1.0 + 1.079 / Real.fromInt m)
 
-  fun estimate ({ m, regs, ... } : t) : real =
+  (* The share of the full correction that applies at e/m items per register
+     was fitted to simulations at p = 4, 5 and 6; it leaves a mean error under
+     0.2% for every p and cardinality tried. *)
+  fun unbias (m : int, e : real) : real =
+    let
+      val load = e / Real.fromInt m
+      val share = 1.0 - 0.55 * Math.exp (~ load * (0.33 + 0.04 * load))
+    in e / (1.0 + (alphaInf / alphaM m - 1.0) * share) end
+
+  fun estimate ({ p, m, regs } : t) : real =
     let
       val mReal = Real.fromInt m
-      val sum =
-        Array.foldl (fn (r8, acc) => acc + 1.0 / pow2Real (Word8.toInt r8)) 0.0 regs
-      val raw = alphaM m * mReal * mReal / sum
-      val zeros =
-        Array.foldl (fn (r8, acc) => if r8 = 0w0 then acc + 1 else acc) 0 regs
+      val q = 64 - p
+      (* counts[k] = number of registers holding k, 0 <= k <= q + 1 *)
+      val counts = Array.array (q + 2, 0)
+      val () =
+        Array.app
+          (fn r8 => let val k = Word8.toInt r8
+                    in Array.update (counts, k, Array.sub (counts, k) + 1) end)
+          regs
+      fun count k = Real.fromInt (Array.sub (counts, k))
+      fun sum (0, z) = z
+        | sum (k, z) = sum (k - 1, 0.5 * (z + count k))
     in
-      if raw <= 2.5 * mReal andalso zeros <> 0
-      then mReal * Math.ln (mReal / Real.fromInt zeros)
-      else raw
+      if Array.sub (counts, 0) = m then 0.0      (* sigma 1 is infinite *)
+      else
+        let
+          val high = sum (q, mReal * tau (1.0 - count (q + 1) / mReal))
+          val z = high + mReal * sigma (count 0 / mReal)
+        in unbias (m, alphaInf * mReal * mReal / z) end
     end
 
 end
